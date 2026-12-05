@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Слот-машина</title>
+    <link rel="icon" type="image/png" href="assets/images/app_icon.png">
+    <link rel="apple-touch-icon" href="assets/images/app_icon.png">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#4527A0">
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            background-color: #4a148c;
+            color: white;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 16px;
+            box-sizing: border-box;
+        }
+        .machine {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 24px;
+            width: 100%;
+            max-width: 500px;
+        }
+        .coins { font-size: 28px; font-weight: bold; }
+        .slots {
+            display: flex; gap: 16px; flex-wrap: wrap; justify-content: center;
+        }
+        .reel {
+            width: 100px; height: 100px;
+            background-color: rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            display: flex; justify-content: center; align-items: center;
+            font-size: 64px; user-select: none;
+            transition: opacity 0.2s;
+        }
+        .reel.dimmed { opacity: 0.5; }
+        .message {
+            font-size: 20px; text-align: center;
+            min-height: 28px;
+        }
+        .message.jackpot { font-weight: bold; color: #ffd700; }
+        button {
+            padding: 16px 48px; font-size: 20px; font-weight: bold;
+            color: black; background-color: #ffc107;
+            border: none; border-radius: 8px; cursor: pointer;
+            transition: opacity 0.2s, background-color 0.2s;
+        }
+        button:hover:not(:disabled) { background-color: #ffb300; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .reset-btn {
+            background: none; color: rgba(255, 255, 255, 0.7);
+            font-size: 16px; font-weight: normal; padding: 8px 16px;
+        }
+        .reset-btn:hover:not(:disabled) { color: white; background: none; }
+        .mute-btn {
+            background: none; color: rgba(255, 255, 255, 0.7);
+            font-size: 16px; font-weight: normal; padding: 8px 16px;
+        }
+        .mute-btn:hover:not(:disabled) { color: white; background: none; }
+    </style>
+</head>
+<body>
+    <div class="machine">
+        <div class="coins" id="coins">💰 Монеты: 10</div>
+        <div class="slots">
+            <div class="reel" id="reel1">🍒</div>
+            <div class="reel" id="reel2">🍋</div>
+            <div class="reel" id="reel3">7️⃣</div>
+        </div>
+        <div class="message" id="message"></div>
+        <button id="spinBtn" onclick="spin()">КРУТИТЬ</button>
+        <button class="reset-btn" id="resetBtn" onclick="reset()">Начать заново</button>
+        <button class="mute-btn" id="muteBtn" onclick="toggleMute()">🔇 Включить звук</button>
+    </div>
+
+    <script src="sound_service.js"></script>
+    <script>
+        const symbols = ['🍒', '🍋', '7️⃣'];
+        let coins = 10;
+        let slot1 = '🍒', slot2 = '🍋', slot3 = '7️⃣';
+        let message = '';
+        let isSpinning = false;
+        let isJackpot = false;
+        let soundBusy = false;
+
+        const coinsEl = document.getElementById('coins');
+        const messageEl = document.getElementById('message');
+        const spinBtn = document.getElementById('spinBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const muteBtn = document.getElementById('muteBtn');
+        const reels = [
+            document.getElementById('reel1'),
+            document.getElementById('reel2'),
+            document.getElementById('reel3')
+        ];
+
+        const sound = new SoundService();
+        sound.init();
+
+        function setState() {
+            coinsEl.textContent = `💰 Монеты: ${coins}`;
+            reels[0].textContent = slot1;
+            reels[1].textContent = slot2;
+            reels[2].textContent = slot3;
+            reels.forEach(r => r.classList.toggle('dimmed', isSpinning));
+            messageEl.textContent = message;
+            messageEl.classList.toggle('jackpot', isJackpot);
+            spinBtn.disabled = coins <= 0 || isSpinning;
+            spinBtn.textContent = isSpinning ? 'КРУТИМ...' : 'КРУТИТЬ';
+            resetBtn.disabled = isSpinning;
+            muteBtn.disabled = isSpinning;
+        }
+
+        function spinReel(totalTicks, onTick) {
+            return new Promise(async (resolve) => {
+                let result = symbols[0];
+                for (let i = 0; i < totalTicks; i++) {
+                    const progress = i / totalTicks;
+                    let delay = progress < 0.5 ? 40 : progress < 0.8 ? 100 : 200;
+                    await new Promise(r => setTimeout(r, delay));
+                    if (!document.body.contains(reels[0])) return resolve(result);
+                    result = symbols[Math.floor(Math.random() * symbols.length)];
+                    onTick(result);
+                }
+                resolve(result);
+            });
+        }
+
+        async function spin() {
+            if (coins <= 0 || isSpinning) return;
+            isSpinning = true;
+            isJackpot = false;
+            message = '';
+            setState();
+            sound.playClick();
+
+            const results = await Promise.all([
+                spinReel(10, (val) => { slot1 = val; setState(); }),
+                spinReel(13, (val) => { slot2 = val; setState(); }),
+                spinReel(16, (val) => { slot3 = val; setState(); })
+            ]);
+
+            const isWin = results[0] === results[1] && results[1] === results[2];
+            const jackpot = isWin && results[0] === '7️⃣';
+
+            await new Promise(r => setTimeout(r, 300));
+
+            isSpinning = false;
+            isJackpot = jackpot;
+
+            if (jackpot) {
+                coins += 10;
+                message = 'ДЖЕКПОТ! 🚀 +10 монет';
+                sound.playJackpot();
+            } else if (isWin) {
+                coins += 3;
+                message = 'Победа! 🚀 +3 монеты';
+                sound.playWin();
+            } else {
+                coins -= 1;
+                message = coins === 0 ? 'Монеты закончились! 🚀' : 'Попробуй ещё раз 🚀 -1 монета';
+                sound.playLose();
+            }
+            setState();
+        }
+
+        function reset() {
+            if (isSpinning) return;
+            coins = 10;
+            slot1 = '🍒';
+            slot2 = '🍋';
+            slot3 = '7️⃣';
+            message = '';
+            isJackpot = false;
+            setState();
+        }
+
+        async function toggleMute() {
+            if (soundBusy) return;
+            soundBusy = true;
+            await sound.setMuted(!sound.isMuted);
+            muteBtn.textContent = sound.isMuted ? '🔇 Включить звук' : '🔊 Выключить звук';
+            if (sound.lastError) {
+                messageEl.textContent = 'Не удалось включить звук';
+            }
+            soundBusy = false;
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                sound.setMuted(true);
+                muteBtn.textContent = '🔇 Включить звук';
+            }
+        });
+
+        window.addEventListener('beforeunload', () => {
+            sound.dispose();
+        });
+
+        setState();
+    </script>
+</body>
+</html>
